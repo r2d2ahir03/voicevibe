@@ -1,63 +1,205 @@
-import Image from "next/image";
+/**
+ * VoiceVibe - Main Page
+ * 
+ * Core app flow: idle → recording → analyzing → feedback
+ * Handles mic errors and short recording edge cases.
+ */
+'use client';
+
+import { useState } from 'react';
+import { useRecorder, RecordingResult } from '@/hooks/useRecorder';
+import { analyzeRecording, FeedbackData } from '@/utils/audioAnalysis';
+import { RecordButton } from '@/components/RecordButton';
+import { VolumeIndicator } from '@/components/VolumeIndicator';
+import { FeedbackPanel } from '@/components/FeedbackPanel';
+
+// App states: idle (ready) → recording → analyzing → feedback (or too-short)
+type AppState = 'idle' | 'recording' | 'analyzing' | 'feedback' | 'too-short';
 
 export default function Home() {
+  const [appState, setAppState] = useState<AppState>('idle');
+  const [feedback, setFeedback] = useState<FeedbackData | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [previousScore, setPreviousScore] = useState<number | null>(null);
+
+  const {
+    isRecording,
+    isPaused,
+    currentVolume,
+    startRecording,
+    stopRecording,
+    pauseRecording,
+    resumeRecording,
+    error,
+  } = useRecorder();
+
+  const handleStart = async () => {
+    try {
+      await startRecording();
+      setAppState('recording');
+    } catch {
+      // Error handled by useRecorder
+    }
+  };
+
+  const handleStop = async () => {
+    setAppState('analyzing');
+    const result: RecordingResult = await stopRecording();
+    
+    // Check for short recording
+    if (result.duration < 5) {
+      setAppState('too-short');
+      if (result.audioUrl) {
+        URL.revokeObjectURL(result.audioUrl);
+      }
+      return;
+    }
+    
+    // Analyze the recording
+    const feedbackData = analyzeRecording(result);
+    setFeedback(feedbackData);
+    setAudioUrl(result.audioUrl);
+    setAppState('feedback');
+  };
+
+  const handleReRecord = () => {
+    // Save current score before clearing
+    if (feedback) {
+      setPreviousScore(feedback.overallScore);
+    }
+    if (audioUrl) {
+      URL.revokeObjectURL(audioUrl);
+    }
+    setFeedback(null);
+    setAudioUrl(null);
+    setAppState('idle');
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+    <div className="min-h-screen bg-[#fafafa] flex flex-col">
+      {/* Header */}
+      <header className="py-4 px-4 text-center">
+        <h1 className="text-lg font-semibold text-gray-800">
+          VoiceVibe
+        </h1>
+      </header>
+
+      {/* Main content - centered vertically and horizontally */}
+      <main className="flex-1 flex items-center justify-center px-4 py-6">
+        <div className="w-full max-w-[640px]">
+          {/* Error message */}
+          {error && (
+            <div className="mb-6 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm text-center">
+              {error}
+            </div>
+          )}
+
+          {/* Idle / Recording state */}
+          {(appState === 'idle' || appState === 'recording') && (
+            <div className="bg-white rounded-xl border border-gray-200 p-8">
+              <div className="flex flex-col items-center gap-6">
+                {/* Previous score indicator */}
+                {appState === 'idle' && previousScore !== null && (
+                  <p className="text-sm text-gray-500">
+                    Last score: <span className="font-semibold text-blue-600">{previousScore}</span>
+                  </p>
+                )}
+
+                {/* Instructions */}
+                <div className="text-center">
+                  {appState === 'idle' ? (
+                    <>
+                      <h2 className="text-2xl font-bold text-gray-900 mb-1">
+                        {previousScore !== null ? 'Try again' : 'Ready to practice?'}
+                      </h2>
+                      <p className="text-gray-500 text-sm">
+                        {previousScore !== null
+                          ? 'Record again to improve your score.'
+                          : 'Speak naturally. We\'ll analyze your delivery.'}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <h2 className="text-2xl font-bold text-gray-900 mb-1">
+                        {isPaused ? 'Paused' : 'Recording'}
+                      </h2>
+                      <p className="text-gray-500 text-sm">
+                        {isPaused
+                          ? 'Resume or stop when ready.'
+                          : 'Speak naturally. Stop when done.'}
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                {/* Volume indicator */}
+                <VolumeIndicator
+                  volume={currentVolume}
+                  isRecording={isRecording}
+                />
+
+                {/* Record button */}
+                <RecordButton
+                  isRecording={isRecording}
+                  isPaused={isPaused}
+                  onStart={handleStart}
+                  onStop={handleStop}
+                  onPause={pauseRecording}
+                  onResume={resumeRecording}
+                />
+
+                {/* Recording tips */}
+                {appState === 'idle' && (
+                  <div className="flex gap-6 mt-4 text-xs text-gray-400">
+                    <span>Natural pace</span>
+                    <span>•</span>
+                    <span>Steady volume</span>
+                    <span>•</span>
+                    <span>Fewer fillers</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Analyzing state */}
+          {appState === 'analyzing' && (
+            <div className="bg-white rounded-xl border border-gray-200 p-12">
+              <div className="flex flex-col items-center gap-4">
+                <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <p className="text-gray-500 text-sm">Analyzing...</p>
+              </div>
+            </div>
+          )}
+
+          {/* Too short recording */}
+          {appState === 'too-short' && (
+            <div className="bg-white rounded-xl border border-gray-200 p-8">
+              <div className="flex flex-col items-center gap-4 text-center">
+                <h2 className="text-xl font-bold text-gray-900">
+                  Too short
+                </h2>
+                <p className="text-gray-500 text-sm">
+                  Record at least 5 seconds for feedback.
+                </p>
+                <button
+                  onClick={() => setAppState('idle')}
+                  className="mt-2 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg font-medium transition-colors"
+                >
+                  Try Again
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Feedback state */}
+          {appState === 'feedback' && feedback && (
+            <FeedbackPanel
+              feedback={feedback}
+              audioUrl={audioUrl}
+              onReRecord={handleReRecord}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+          )}
         </div>
       </main>
     </div>
